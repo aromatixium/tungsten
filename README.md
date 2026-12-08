@@ -18,9 +18,32 @@ Private, password-protected synchronized watch parties for **Jellyfin 12.x**.
   - `plugin/` — C# / .NET 10 Jellyfin 12.x plugin (`WatchParty.Plugin`) serving embedded `web/` modules & minting HS256 JWTs
   - `web/` — Dark glassmorphic WatchParty UI injected into Jellyfin Web & Jellyfin Desktop
 
-## Quick Start (Docker)
+## Quick Start (Dockge / Docker)
 
-1. Copy `.env.example` to `.env` and configure `ALLOWED_ORIGINS` and `JWT_SECRET` (32+ random characters):
+### Option A: Prebuilt Image (No Git Clone Needed — Recommended for Dockge / TrueNAS)
+
+Paste this into **Dockge** as a new stack:
+
+```yaml
+services:
+  watchparty-server:
+    image: ghcr.io/aromatixium/watchparty-server:latest
+    container_name: watchparty-server
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      - "127.0.0.1:3001:3001"
+    environment:
+      ALLOWED_ORIGINS: http://YOUR_TRUENAS_IP:8096
+      JWT_SECRET: ""
+```
+
+- Set `ALLOWED_ORIGINS` to the URL you open Jellyfin at (no trailing slash).
+- Optional security: set `JWT_SECRET` to a 32+ character string (`openssl rand -hex 32`) and paste the exact same secret into **Dashboard > Plugins > WatchParty**. Leave both blank to disable JWT auth on a trusted LAN.
+
+### Option B: Build from Source
+
+1. Copy `.env.example` to `.env` and configure `ALLOWED_ORIGINS` (and optional `JWT_SECRET`):
 
 ```bash
 cp .env.example .env
