@@ -1,0 +1,126 @@
+name: Release Plugin
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and package WatchParty plugin
+        id: package
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          raw_ver="${RELEASE_TAG#v}"
+          if [[ ! "$raw_ver" =~ ^[0-9]+\.[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "Invalid release tag '$RELEASE_TAG'. Expected format like v1.0.0 or v1.0.0.0" >&2
+            exit 1
+          fi
+
+          manifest_ver=$(python3 - <<'PY'
+          import os
+          parts = os.environ["RELEASE_TAG"].lstrip("v").split(".")
+          while len(parts) < 4:
+              parts.append("0")
+          print(".".join(parts[:4]))
+          PY
+          )
+
+          cp web/*.js plugin/WatchParty/Web/
+          dotnet publish plugin/WatchParty/WatchParty.Plugin.csproj \
+            -c Release \
+            -f net10.0 \
+            -p:Version="$manifest_ver" \
+            -o dist/plugin
+
+          zip_name="WatchParty-${RELEASE_TAG}.zip"
+          (cd dist/plugin && zip -r "../../${zip_name}" .)
+          checksum=$(md5sum "$zip_name" | awk '{print $1}')
+
+          {
+            echo "zip_name=$zip_name"
+            echo "manifest_ver=$manifest_ver"
+            echo "checksum=$checksum"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload release zip
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.package.outputs.zip_name }}
+
+      - name: Checkout main for manifest update
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo-main
+
+      - name: Update plugin/manifest.json on main
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          MANIFEST_VERSION: ${{ steps.package.outputs.manifest_ver }}
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+          ZIP_MD5: ${{ steps.package.outputs.checksum }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import xml.etree.ElementTree as ET
+
+          props = ET.parse("repo-main/plugin/Directory.Build.props").getroot()
+          target_abi = props.findtext(".//JellyfinTargetAbi") or "12.0.0.0"
+
+          manifest_path = "repo-main/plugin/manifest.json"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+
+          release_tag = os.environ["RELEASE_TAG"]
+          version = os.environ["MANIFEST_VERSION"]
+          zip_name = os.environ["ZIP_NAME"]
+          repo = os.environ["REPO"]
+          changelog = (os.environ.get("RELEASE_BODY") or "").strip() or f"WatchParty plugin release {release_tag}"
+          timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          entry = {
+              "version": version,
+              "changelog": changelog,
+              "targetAbi": target_abi,
+              "sourceUrl": f"https://github.com/{repo}/releases/download/{release_tag}/{zip_name}",
+              "checksum": os.environ["ZIP_MD5"],
+              "timestamp": timestamp,
+          }
+
+          versions = [v for v in manifest[0].get("versions", []) if v.get("version") != version]
+          versions.insert(0, entry)
+          manifest[0]["versions"] = versions
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          PY
+
+          cd repo-main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add plugin/manifest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update plugin manifest for ${RELEASE_TAG}"
+            git push origin main
+          fi

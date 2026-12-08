@@ -33,10 +33,23 @@ docker compose -f docker/compose.yml up -d --build
 curl http://localhost:3000/health
 ```
 
-3. Build the Jellyfin plugin (`dist/plugin/WatchParty.Plugin.dll`):
+## Installing the Jellyfin Plugin
+
+### Option 1: Jellyfin Plugin Repository (1-Click Catalog Install)
+
+1. Publish a GitHub Release tag (for example `v1.0.0.0`) on this repository so `.github/workflows/release.yml` builds the zip and updates `plugin/manifest.json`.
+2. In Jellyfin, open **Dashboard > Plugins > Repositories** and click **Add**:
+   - **Repository Name**: `WatchParty`
+   - **Repository URL**: `https://raw.githubusercontent.com/aromatixium/tungsten/main/plugin/manifest.json`
+3. Open **Dashboard > Plugins > Catalog**, search for **WatchParty**, install it, and restart Jellyfin.
+4. Configure **Dashboard > Plugins > WatchParty** with your `ServerUrl` and matching `JwtSecret`.
+
+### Option 2: Manual Docker Build
+
+1. Build the Jellyfin plugin (`dist/plugin/WatchParty.Plugin.dll`):
 
 ```bash
 docker compose -f docker/compose.yml --profile tools run --rm plugin-builder
 ```
 
-4. Copy the built `dist/plugin/` folder into your Jellyfin `plugins/WatchParty/` directory, restart Jellyfin, and set the matching `JwtSecret` in **Dashboard > Plugins > WatchParty**.
+2. Copy the built `dist/plugin/` folder into your Jellyfin `plugins/WatchParty/` directory, restart Jellyfin, and set the matching `JwtSecret` in **Dashboard > Plugins > WatchParty**.

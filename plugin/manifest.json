@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "6a9f42ed-6e36-48e3-a9f3-30bba462a178",
+    "name": "WatchParty",
+    "description": "Private synchronized WatchParty rooms for Jellyfin",
+    "overview": "Create and join private password-protected WatchParty rooms by room name and password with real-time playback synchronization.",
+    "owner": "aromatixium",
+    "category": "General",
+    "versions": []
+  }
+]
