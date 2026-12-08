@@ -296,10 +296,11 @@ pub fn close_room(
     };
     for cid in &room.clients {
         send_to_client(cid, clients, &msg);
-        if let Some(c) = clients.get_mut(cid) {
-            if c.room_id.as_deref() == Some(room_id) {
-                c.room_id = None;
-            }
+        if let Some(c) = clients
+            .get_mut(cid)
+            .filter(|c| c.room_id.as_deref() == Some(room_id))
+        {
+            c.room_id = None;
         }
     }
     Ok(())
@@ -438,10 +439,11 @@ pub fn update_room(
     let new_name = name
         .map(|n| clean_text(n, MAX_NAME_LENGTH).ok_or(RoomError::InvalidName))
         .transpose()?;
-    if let Some(ref n) = new_name {
-        if room_name_exists(n, rooms, Some(room_id)) {
-            return Err(RoomError::NameTaken);
-        }
+    if new_name
+        .as_deref()
+        .is_some_and(|n| room_name_exists(n, rooms, Some(room_id)))
+    {
+        return Err(RoomError::NameTaken);
     }
     let room = rooms.get_mut(room_id).ok_or(RoomError::NotFound)?;
     if let Some(n) = new_name {
@@ -525,10 +527,8 @@ pub fn spawn_zombie_cleanup(clients: Clients, rooms: Rooms) {
             for (id, conn_id) in zombies {
                 {
                     let mut locked = clients.write().await;
-                    if let Some(c) = locked.get_mut(&id) {
-                        if c.conn_id == conn_id {
-                            c.connected = false;
-                        }
+                    if let Some(c) = locked.get_mut(&id).filter(|c| c.conn_id == conn_id) {
+                        c.connected = false;
                     }
                 }
                 schedule_disconnect(id, conn_id, clients.clone(), rooms.clone()).await;

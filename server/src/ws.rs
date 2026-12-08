@@ -362,10 +362,13 @@ async fn handle_auth(
             {
                 c.user_name = name;
             }
-            if let Some(uid) = payload.and_then(|p| p.get("user_id")).and_then(|v| v.as_str()) {
-                if !uid.trim().is_empty() {
-                    c.user_id = uid.trim().to_string();
-                }
+            if let Some(uid) = payload
+                .and_then(|p| p.get("user_id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|uid| !uid.is_empty())
+            {
+                c.user_id = uid.to_string();
             }
         }
         send_to_client(
@@ -469,14 +472,14 @@ async fn handle_create_room(
         remove_member(client_id, &mut locked_clients, &mut locked_rooms);
     }
 
-    if let Some(name) = payload
-        .and_then(|p| p.get("user_name"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| clean_text(s, MAX_NAME_LENGTH))
-    {
-        if let Some(c) = locked_clients.get_mut(client_id) {
-            c.user_name = name;
-        }
+    if let (Some(c), Some(name)) = (
+        locked_clients.get_mut(client_id),
+        payload
+            .and_then(|p| p.get("user_name"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| clean_text(s, MAX_NAME_LENGTH)),
+    ) {
+        c.user_name = name;
     }
 
     let start_pos = payload
@@ -591,46 +594,17 @@ async fn handle_join_room(
         return;
     }
 
-    if !is_member {
-        if let Some((salt, hash)) = room.password_hash.clone() {
-            let now = now_ms();
-            if let Some(&(count, start)) = room.failed_joins.get(&user_id) {
-                let elapsed = now.saturating_sub(start);
-                if count >= MAX_FAILED_JOINS && elapsed < FAILED_JOIN_WINDOW_MS {
-                    let wait_ms = FAILED_JOIN_WINDOW_MS - elapsed;
-                    let msg = format!(
-                        "Too many incorrect password attempts. Try again in {}s",
-                        wait_ms.div_ceil(1000)
-                    );
-                    send_to_client(
-                        client_id,
-                        &locked_clients,
-                        &WsMessage {
-                            msg_type: "error".to_string(),
-                            room: Some(room_id),
-                            client: Some(client_id.to_string()),
-                            payload: Some(serde_json::json!({
-                                "message": msg,
-                                "reason": "too_many_attempts",
-                                "retry_after_ms": wait_ms,
-                            })),
-                            ts: now,
-                            server_ts: Some(now),
-                        },
-                    );
-                    return;
-                }
-            }
-
-            let provided = payload
-                .and_then(|p| p.get("password"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if !verify_password(provided, &salt, &hash) {
-                room.failed_joins
-                    .retain(|_, &mut (_, start)| now.saturating_sub(start) < FAILED_JOIN_WINDOW_MS);
-                let entry = room.failed_joins.entry(user_id).or_insert((0, now));
-                entry.0 += 1;
+    let pw_pair = (!is_member).then(|| room.password_hash.clone()).flatten();
+    if let Some((salt, hash)) = pw_pair {
+        let now = now_ms();
+        if let Some(&(count, start)) = room.failed_joins.get(&user_id) {
+            let elapsed = now.saturating_sub(start);
+            if count >= MAX_FAILED_JOINS && elapsed < FAILED_JOIN_WINDOW_MS {
+                let wait_ms = FAILED_JOIN_WINDOW_MS - elapsed;
+                let msg = format!(
+                    "Too many incorrect password attempts. Try again in {}s",
+                    wait_ms.div_ceil(1000)
+                );
                 send_to_client(
                     client_id,
                     &locked_clients,
@@ -639,8 +613,9 @@ async fn handle_join_room(
                         room: Some(room_id),
                         client: Some(client_id.to_string()),
                         payload: Some(serde_json::json!({
-                            "message": "Incorrect password",
-                            "reason": "wrong_password",
+                            "message": msg,
+                            "reason": "too_many_attempts",
+                            "retry_after_ms": wait_ms,
                         })),
                         ts: now,
                         server_ts: Some(now),
@@ -648,18 +623,45 @@ async fn handle_join_room(
                 );
                 return;
             }
-            room.failed_joins.remove(&user_id);
         }
+
+        let provided = payload
+            .and_then(|p| p.get("password"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if !verify_password(provided, &salt, &hash) {
+            room.failed_joins
+                .retain(|_, &mut (_, start)| now.saturating_sub(start) < FAILED_JOIN_WINDOW_MS);
+            let entry = room.failed_joins.entry(user_id).or_insert((0, now));
+            entry.0 += 1;
+            send_to_client(
+                client_id,
+                &locked_clients,
+                &WsMessage {
+                    msg_type: "error".to_string(),
+                    room: Some(room_id),
+                    client: Some(client_id.to_string()),
+                    payload: Some(serde_json::json!({
+                        "message": "Incorrect password",
+                        "reason": "wrong_password",
+                    })),
+                    ts: now,
+                    server_ts: Some(now),
+                },
+            );
+            return;
+        }
+        room.failed_joins.remove(&user_id);
     }
 
-    if let Some(name) = payload
-        .and_then(|p| p.get("user_name"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| clean_text(s, MAX_NAME_LENGTH))
-    {
-        if let Some(c) = locked_clients.get_mut(client_id) {
-            c.user_name = name;
-        }
+    if let (Some(c), Some(name)) = (
+        locked_clients.get_mut(client_id),
+        payload
+            .and_then(|p| p.get("user_name"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| clean_text(s, MAX_NAME_LENGTH)),
+    ) {
+        c.user_name = name;
     }
 
     let _ = add_member(&room_id, client_id, &mut locked_rooms, &mut locked_clients, false);

@@ -82,13 +82,13 @@ impl AdminConfig {
 }
 
 fn read_env_or_file(var: &str, file_var: &str) -> Option<String> {
-    if let Ok(path) = std::env::var(file_var) {
-        let trimmed = path.trim();
-        if !trimmed.is_empty() {
-            if let Ok(content) = std::fs::read_to_string(trimmed) {
-                return Some(content.trim_end_matches(['\r', '\n']).to_string());
-            }
-        }
+    if let Some(content) = std::env::var(file_var)
+        .ok()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+    {
+        return Some(content.trim_end_matches(['\r', '\n']).to_string());
     }
     std::env::var(var).ok()
 }

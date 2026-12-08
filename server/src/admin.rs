@@ -156,10 +156,12 @@ async fn login(
     let ip = addr.ip();
     let now = now_ms();
     let mut store = state.auth.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&(count, start)) = store.failures.get(&ip) {
-        if count >= 5 && now.saturating_sub(start) < 60_000 {
-            return err(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts");
-        }
+    if store
+        .failures
+        .get(&ip)
+        .is_some_and(|&(count, start)| count >= 5 && now.saturating_sub(start) < 60_000)
+    {
+        return err(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts");
     }
     let user_ok = ct_eq(body.username.as_bytes(), state.cfg.username.as_bytes());
     let pass_ok = ct_eq(body.password.as_bytes(), state.cfg.password.as_bytes());
