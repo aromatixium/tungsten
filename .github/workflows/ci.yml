@@ -22,9 +22,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
       - run: cargo test --verbose
+      - run: cargo fmt --check
 
   dotnet-tests:
     name: Plugin (.NET 10)
