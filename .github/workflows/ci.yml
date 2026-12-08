@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  rust-tests:
+    name: Server (Rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy -- -D warnings
+      - run: cargo test --verbose
+
+  dotnet-tests:
+    name: Plugin (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Copy web client scripts
+        run: cp web/*.js plugin/WatchParty/Web/
+      - name: Test plugin
+        working-directory: plugin
+        run: dotnet test WatchParty.Tests/WatchParty.Plugin.Tests.csproj --verbosity normal
+
+  js-tests:
+    name: Web Client (JS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax check
+        run: |
+          for f in web/*.js; do
+            node --check "$f"
+          done
+      - name: Unit tests
+        run: node --test web/tests/*.test.js
+
+  docker-build:
+    name: Docker Image
+    runs-on: ubuntu-latest
+    needs: [rust-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./docker/server.Dockerfile
+          push: false
+          tags: watchparty-server:test

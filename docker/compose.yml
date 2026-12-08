@@ -1,0 +1,41 @@
+services:
+  watchparty-server:
+    build:
+      context: ../server
+      dockerfile: ../docker/server.Dockerfile
+    container_name: watchparty-server
+    restart: unless-stopped
+    ports:
+      - "${SESSION_SERVER_PORT:-3000}:3000"
+      - "127.0.0.1:${ADMIN_PANEL_PORT:-3001}:${ADMIN_PORT:-3001}"
+    environment:
+      HOST: ${HOST:-0.0.0.0}
+      PORT: ${PORT:-3000}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in .env}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-WatchParty}
+      JWT_ISSUER: ${JWT_ISSUER:-Jellyfin}
+      ADMIN_ENABLED: ${ADMIN_ENABLED:-true}
+      ADMIN_PORT: ${ADMIN_PORT:-3001}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  plugin-builder:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    profiles: ["tools"]
+    working_dir: /repo
+    volumes:
+      - ..:/repo
+    environment:
+      HOME: /tmp
+      DOTNET_CLI_HOME: /tmp/.dotnet
+    command: >
+      sh -c "cp /repo/web/*.js /repo/plugin/WatchParty/Web/ &&
+             dotnet publish /repo/plugin/WatchParty/WatchParty.Plugin.csproj -c Release -f net10.0 -o /repo/dist/plugin"

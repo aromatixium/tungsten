@@ -1,0 +1,8 @@
+.env
+dist/
+target/
+**/bin/
+**/obj/
+plugin/WatchParty/Web/*.js
+.DS_Store
+Thumbs.db

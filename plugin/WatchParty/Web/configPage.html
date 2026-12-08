@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WatchParty Configuration</title>
+</head>
+<body>
+    <div data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <form class="watchPartyConfigForm">
+                    <div class="verticalSection">
+                        <h2 class="sectionTitle">Authentication</h2>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="password" id="JwtSecret" label="JWT Secret" autocomplete="new-password" />
+                            <div class="fieldDescription">Shared secret (min 32 characters) matching JWT_SECRET on the WatchParty session server. Leave empty to disable JWT auth.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="JwtAudience" label="JWT Audience" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="JwtIssuer" label="JWT Issuer" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="TokenTtlSeconds" label="Token TTL (seconds)" min="60" max="86400" step="60" />
+                        </div>
+                    </div>
+
+                    <div class="verticalSection">
+                        <h2 class="sectionTitle">Session Server</h2>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="SessionServerUrl" label="Session Server URL" placeholder="Auto-detect (same host, port 3000)" />
+                            <div class="fieldDescription">WebSocket URL (e.g. wss://party.example.com/ws). Leave empty to auto-detect port 3000.</div>
+                        </div>
+                    </div>
+
+                    <div class="verticalSection">
+                        <h2 class="sectionTitle">Interface</h2>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="HideNativeSyncButton" />
+                                <span>Hide Jellyfin's built-in SyncPlay button</span>
+                            </label>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="AllowDemocraticMode" />
+                                <span>Allow democratic mode</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">Lets room hosts allow all participants to control play, pause, and seek.</div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block">
+                            <span>Save</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            var WatchPartyConfigPage = {
+                pluginId: "6a9f42ed-6e36-48e3-a9f3-30bba462a178",
+                init: function () {
+                    var self = this;
+                    return fetch(ApiClient.getUrl('WatchParty/Info'))
+                        .then(function (r) { return r.json(); })
+                        .then(function (info) { if (info && info.id) self.pluginId = info.id; })
+                        .catch(function () {});
+                }
+            };
+
+            $('.pluginConfigurationPage').on('pageshow', function () {
+                var page = this;
+                Dashboard.showLoadingMsg();
+                WatchPartyConfigPage.init().then(function () {
+                    return ApiClient.getPluginConfiguration(WatchPartyConfigPage.pluginId);
+                }).then(function (config) {
+                    $('#JwtSecret', page).val(config.JwtSecret || '');
+                    $('#JwtAudience', page).val(config.JwtAudience || 'WatchParty');
+                    $('#JwtIssuer', page).val(config.JwtIssuer || 'Jellyfin');
+                    $('#TokenTtlSeconds', page).val(config.TokenTtlSeconds || 3600);
+                    $('#SessionServerUrl', page).val(config.SessionServerUrl || '');
+                    $('#HideNativeSyncButton', page).prop('checked', config.HideNativeSyncButton || false);
+                    $('#AllowDemocraticMode', page).prop('checked', config.AllowDemocraticMode || false);
+                    Dashboard.hideLoadingMsg();
+                }).catch(function () {
+                    Dashboard.hideLoadingMsg();
+                });
+            });
+
+            $('.watchPartyConfigForm').on('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                var page = $(this).parents('.pluginConfigurationPage')[0];
+                ApiClient.getPluginConfiguration(WatchPartyConfigPage.pluginId).then(function (config) {
+                    config.JwtSecret = $('#JwtSecret', page).val();
+                    config.JwtAudience = $('#JwtAudience', page).val();
+                    config.JwtIssuer = $('#JwtIssuer', page).val();
+                    config.TokenTtlSeconds = parseInt($('#TokenTtlSeconds', page).val(), 10) || 3600;
+                    config.SessionServerUrl = $('#SessionServerUrl', page).val();
+                    config.HideNativeSyncButton = $('#HideNativeSyncButton', page).is(':checked');
+                    config.AllowDemocraticMode = $('#AllowDemocraticMode', page).is(':checked');
+                    return ApiClient.updatePluginConfiguration(WatchPartyConfigPage.pluginId, config);
+                }).then(function () {
+                    Dashboard.processPluginConfigurationUpdateResult();
+                }).catch(function () {
+                    Dashboard.hideLoadingMsg();
+                });
+            });
+        </script>
+    </div>
+</body>
+</html>
