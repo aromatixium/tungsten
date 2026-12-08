@@ -116,8 +116,6 @@ pub struct IncomingMessage {
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
     pub ts: u64,
-    #[serde(default)]
-    pub server_ts: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

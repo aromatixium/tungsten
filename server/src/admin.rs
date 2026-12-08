@@ -11,7 +11,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 const COOKIE_NAME: &str = "wp_admin";
@@ -218,6 +218,7 @@ async fn overview(State(state): State<AdminState>) -> Response {
                 "play_state": r.state.play_state,
                 "position": r.expected_position(now),
                 "democratic": r.democratic,
+                "admin_created": r.admin_created,
                 "members": r.clients.iter().map(|cid| {
                     let c = lc.get(cid);
                     serde_json::json!({
@@ -226,6 +227,7 @@ async fn overview(State(state): State<AdminState>) -> Response {
                         "is_host": r.host_id == *cid,
                         "status": r.client_status.get(cid).map(String::as_str).unwrap_or("unknown"),
                         "connected": c.is_some_and(|x| x.connected),
+                        "connected_at": c.map(|x| x.connected_at),
                     })
                 }).collect::<Vec<_>>()
             })
@@ -234,7 +236,14 @@ async fn overview(State(state): State<AdminState>) -> Response {
     let unassigned: Vec<_> = lc
         .iter()
         .filter(|(_, c)| c.room_id.is_none())
-        .map(|(id, c)| serde_json::json!({ "id": id, "name": c.user_name, "connected": c.connected }))
+        .map(|(id, c)| {
+            serde_json::json!({
+                "id": id,
+                "name": c.user_name,
+                "connected": c.connected,
+                "connected_at": c.connected_at,
+            })
+        })
         .collect();
 
     Json(serde_json::json!({
@@ -342,12 +351,6 @@ async fn set_host(
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => room_err(e),
     }
-}
-
-// Keep unused import guard clean
-#[allow(dead_code)]
-fn _unused_ip() -> IpAddr {
-    IpAddr::V4(Ipv4Addr::UNSPECIFIED)
 }
 
 const ADMIN_HTML: &str = r#"<!doctype html>

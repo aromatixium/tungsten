@@ -1193,7 +1193,6 @@ mod tests {
             client: None,
             payload: Some(serde_json::json!({ "name": "Movie Night", "password": "secret" })),
             ts: 0,
-            server_ts: None,
         };
         handle_create_room("h1", &create, &clients, &rooms).await;
         let created_msg: WsMessage = serde_json::from_str(&rx_h.recv().await.unwrap().0).unwrap();
@@ -1206,7 +1205,6 @@ mod tests {
             client: None,
             payload: Some(serde_json::json!({ "room_name": "movie night", "password": "bad" })),
             ts: 0,
-            server_ts: None,
         };
         handle_join_room("g1", &join_wrong, &clients, &rooms).await;
         let err_msg: WsMessage = serde_json::from_str(&rx_g.recv().await.unwrap().0).unwrap();
@@ -1219,7 +1217,6 @@ mod tests {
             client: None,
             payload: Some(serde_json::json!({ "room_name": "movie night", "password": "secret" })),
             ts: 0,
-            server_ts: None,
         };
         handle_join_room("g1", &join_ok, &clients, &rooms).await;
         let ok_msg: WsMessage = serde_json::from_str(&rx_g.recv().await.unwrap().0).unwrap();
