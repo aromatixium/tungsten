@@ -87,9 +87,13 @@ async fn origin_guard(State(state): State<AppState>, req: Request, next: Next) -
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok());
     if let Some(o) = origin {
-        let allowed = state.allowed_origins.iter().any(|a| a == "*" || a == o);
+        let normalized_o = o.trim().trim_end_matches('/');
+        let allowed = state.allowed_origins.iter().any(|a| {
+            let clean = a.trim().trim_end_matches('/');
+            clean == "*" || clean.eq_ignore_ascii_case(normalized_o)
+        });
         if !allowed {
-            log::warn!("Rejected WebSocket origin: {}", o);
+            log::warn!("Rejected WebSocket origin: {} (allowed: {:?})", o, state.allowed_origins);
             return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
         }
     }
@@ -551,6 +555,7 @@ async fn handle_join_room(
 ) {
     let authed = clients.read().await.get(client_id).is_some_and(|c| c.authenticated);
     if !authed {
+        log::warn!("Rejected join_room from unauthenticated client {}", client_id);
         send_error(client_id, clients, None, "Authentication required").await;
         return;
     }
@@ -559,19 +564,24 @@ async fn handle_join_room(
     let room_name_input = payload
         .and_then(|p| p.get("room_name").or_else(|| p.get("name")))
         .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .and_then(|s| clean_text(s, MAX_NAME_LENGTH));
 
     let mut locked_rooms = rooms.write().await;
     let mut locked_clients = clients.write().await;
 
     let resolved_id = match parsed.room.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(id) if locked_rooms.contains_key(id) => Some(id.to_string()),
-        Some(maybe_name) => find_room_id_by_name(room_name_input.unwrap_or(maybe_name), &locked_rooms),
-        None => room_name_input.and_then(|name| find_room_id_by_name(name, &locked_rooms)),
+        Some(maybe_name) => find_room_id_by_name(room_name_input.as_deref().unwrap_or(maybe_name), &locked_rooms),
+        None => room_name_input.as_deref().and_then(|name| find_room_id_by_name(name, &locked_rooms)),
     };
 
     let Some(room_id) = resolved_id else {
+        log::info!(
+            "join_room failed (room_not_found): client={} requested={:?} active_rooms={}",
+            client_id,
+            room_name_input,
+            locked_rooms.len()
+        );
         drop(locked_clients);
         drop(locked_rooms);
         send_error(client_id, clients, Some("room_not_found"), "Room not found").await;

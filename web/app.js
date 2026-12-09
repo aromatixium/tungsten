@@ -19,7 +19,12 @@
 
   const onVideoPlayerExit = () => {
     ui.hidePanel?.();
-    if (state.inRoom && !state.isHost) {
+    const switchingMedia = !!(
+      state.joiningItemId ||
+      state.mediaSwitchPending ||
+      (state.followerLoadingUntil && utils.nowMs() < state.followerLoadingUntil)
+    );
+    if (state.inRoom && !state.isHost && !switchingMedia) {
       WP.actions?.leaveRoom?.();
     }
     playback?.cleanupVideoListeners?.();

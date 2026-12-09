@@ -58,8 +58,24 @@
     state.ws.send(JSON.stringify(msg));
   };
 
+  const reportOfflineError = () => {
+    const targetUrl = state.wsUrl || C.DEFAULT_WS_URL;
+    const msg = `Cannot reach WatchParty server (${targetUrl}). Check Session Server URL, port 3000, and ALLOWED_ORIGINS.`;
+    WP.ui?.showInlineError?.(msg);
+    WP.ui?.showToast?.(msg);
+    connect();
+  };
+
   const createRoom = async (roomName = '', password = '') => {
+    if (!state.ws || state.ws.readyState !== 1) {
+      reportOfflineError();
+      return;
+    }
     const mediaId = await utils.resolveCurrentItemId().catch(() => utils.getCurrentItemId());
+    if (!state.ws || state.ws.readyState !== 1) {
+      reportOfflineError();
+      return;
+    }
     const v = utils.getVideo();
     const userName = state.userName || window.ApiClient?._currentUser?.Name || 'Anonymous';
     const payload = {
@@ -74,6 +90,10 @@
   };
 
   const joinRoom = (roomName = '', password = '') => {
+    if (!state.ws || state.ws.readyState !== 1) {
+      reportOfflineError();
+      return;
+    }
     state.roomId = '';
     const userName = state.userName || window.ApiClient?._currentUser?.Name || 'Anonymous';
     const payload = { user_name: userName };
@@ -203,6 +223,7 @@
 
   h.handleRoomState = (msg, video) => {
     const adminMoved = !!msg.payload?.admin_moved;
+    WP.ui?.showInlineError?.('');
     if (state.inRoom && state.roomId && state.roomId !== msg.room) resetRoomState();
     state.inRoom = true;
     state.roomId = msg.room;
@@ -468,8 +489,35 @@
 
   h.handleError = (msg) => {
     const message = msg.payload?.message || 'Unknown error';
+    WP.ui?.showInlineError?.(message);
     WP.ui?.showToast?.(message);
     if (msg.payload?.reason === 'room_not_found' && !state.inRoom) state.roomId = '';
+  };
+
+  const sendAuthMessage = (token) => {
+    if (!state.ws || state.ws.readyState !== 1) return;
+    const authPayload = {};
+    if (token) authPayload.token = token;
+    if (state.userName) authPayload.user_name = state.userName;
+    if (state.userId) authPayload.user_id = state.userId;
+    if (Object.keys(authPayload).length > 0) {
+      authPayload.capabilities = C.CLIENT_CAPABILITIES.slice();
+      state.ws.send(JSON.stringify({ type: 'auth', payload: authPayload, ts: utils.nowMs() }));
+    }
+  };
+
+  const syncAuthIfNeeded = async () => {
+    if (state.userId) return;
+    const prevUrl = state.wsUrl;
+    const token = await fetchAuthToken();
+    if (state.wsUrl && state.wsUrl !== prevUrl && state.ws) {
+      try { state.ws.close(); } catch (_) {}
+      connect();
+      return;
+    }
+    if ((token || state.userId) && state.ws && state.ws.readyState === 1) {
+      sendAuthMessage(token || state.authToken);
+    }
   };
 
   // --- Connection Lifecycle -------------------------------------------------
@@ -501,15 +549,9 @@
     state.ws.onopen = () => {
       state.isConnecting = false;
       state.reconnectAttempts = 0;
+      WP.ui?.showInlineError?.('');
       utils.flushLogBuffer();
-      const authPayload = {};
-      if (token) authPayload.token = token;
-      if (state.userName) authPayload.user_name = state.userName;
-      if (state.userId) authPayload.user_id = state.userId;
-      if (Object.keys(authPayload).length > 0) {
-        authPayload.capabilities = C.CLIENT_CAPABILITIES.slice();
-        state.ws.send(JSON.stringify({ type: 'auth', payload: authPayload, ts: utils.nowMs() }));
-      }
+      sendAuthMessage(token);
       send('ping', { client_ts: utils.nowMs() });
       schedulePing();
       WP.ui?.updateStatusIndicator?.();
@@ -566,6 +608,7 @@
     setDemocratic,
     sendChat,
     fetchAuthToken,
+    syncAuthIfNeeded,
     connect,
     rememberSession
   });

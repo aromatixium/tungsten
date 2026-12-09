@@ -51,6 +51,7 @@
     isHost: false,
     inRoom: false,
     activeTab: 'join',
+    lastError: '',
     suppressUntil: 0,
     bound: false,
     autoReconnect: true,

@@ -67,6 +67,7 @@ describe('WatchParty private lobby, UI branding, and auth/resume', () => {
       '#wp-btn-close': makeElement(),
       '#wp-tab-join': makeElement(),
       '#wp-tab-create': makeElement(),
+      '#wp-error-box': makeElement(),
       '#wp-join-name': makeElement(),
       '#wp-join-password': makeElement(),
       '#wp-btn-join': makeElement(),
@@ -91,15 +92,22 @@ describe('WatchParty private lobby, UI branding, and auth/resume', () => {
       roomId: '',
       roomName: '',
       isHost: false,
+      autoReconnect: false,
+      wsUrl: '',
       ws: { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) }
     });
+    globalThis.WebSocket = function MockWs() {
+      return { readyState: 0, send() {}, close() {} };
+    };
     window.NowPlayingItem = { Id: '0123456789abcdef0123456789abcdef' };
     WP.ui.showToast = (m) => toasts.push(m);
   });
 
   afterEach(() => {
     delete window.NowPlayingItem;
+    delete globalThis.WebSocket;
     WP.state.ws = null;
+    WP.state.isConnecting = false;
   });
 
   it('renders tabbed WatchParty lobby without any public room list', () => {
@@ -176,5 +184,27 @@ describe('WatchParty private lobby, UI branding, and auth/resume', () => {
     });
     assert.equal(storageMap.get('wp_client_id'), 'cid-1');
     assert.equal(storageMap.get('wp_resume_secret'), 'sec-1');
+  });
+
+  it('surfaces inline error when joining while WebSocket is offline', () => {
+    WP.ui.render(true);
+    WP.state.ws = { readyState: 3 };
+    els['#wp-join-name'].value = 'Friday Film';
+    els['#wp-join-password'].value = 's3cret';
+    els['#wp-btn-join'].onclick();
+    assert.match(WP.state.lastError, /Cannot reach WatchParty server/);
+    assert.equal(toasts.length, 1);
+  });
+
+  it('does not auto-leave room on player exit while switching to host media', () => {
+    Object.assign(WP.state, {
+      inRoom: true,
+      isHost: false,
+      roomId: 'r1',
+      joiningItemId: '0123456789abcdef0123456789abcdef'
+    });
+    WP.app.onVideoPlayerExit();
+    assert.equal(sent.length, 0);
+    assert.equal(WP.state.inRoom, true);
   });
 });

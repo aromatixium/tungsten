@@ -75,6 +75,11 @@
     .wp-btn.danger { width: auto; padding: 6px 11px; font-size: 12px; background: rgba(239, 68, 68, 0.85); box-shadow: none; }
     .wp-btn:hover { opacity: 0.92; }
     .wp-hint { font-size: 11.5px; color: #94a3b8; line-height: 1.4; margin: 2px 0 0; }
+    .wp-error {
+      font-size: 12px; line-height: 1.4; color: #fecaca; padding: 8px 10px; border-radius: 9px;
+      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(248, 113, 113, 0.35);
+    }
+    .wp-error.hide { display: none; }
     .wp-footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.07); font-size: 10.5px; color: #64748b; display: flex; justify-content: space-between; }
 
     /* Room View */
@@ -249,7 +254,19 @@
     const p = document.getElementById(PANEL_ID);
     if (!p) return;
     p.classList.toggle('hide');
-    if (!p.classList.contains('hide')) render(true);
+    if (!p.classList.contains('hide')) {
+      render(true);
+      WP.actions?.syncAuthIfNeeded?.();
+    }
+  };
+
+  const showInlineError = (message = '') => {
+    state.lastError = message || '';
+    const box = document.getElementById('wp-error-box') || document.getElementById(PANEL_ID)?.querySelector?.('#wp-error-box');
+    if (!box) return;
+    box.textContent = state.lastError;
+    if (state.lastError) box.classList.remove('hide');
+    else box.classList.add('hide');
   };
 
   const updateStatusIndicator = () => {
@@ -342,6 +359,7 @@
         <button type="button" class="wp-tab${isJoin ? ' active' : ''}" id="wp-tab-join">Join Room</button>
         <button type="button" class="wp-tab${!isJoin ? ' active' : ''}" id="wp-tab-create">Create Room</button>
       </div>
+      <div id="wp-error-box" class="wp-error${state.lastError ? '' : ' hide'}">${utils.escapeHtml(state.lastError || '')}</div>
       ${
         isJoin
           ? `<div class="wp-form" id="wp-join-form">
@@ -375,10 +393,12 @@
     panel.querySelector('#wp-btn-close')?.addEventListener('click', hidePanel);
     panel.querySelector('#wp-tab-join')?.addEventListener('click', () => {
       state.activeTab = 'join';
+      state.lastError = '';
       render(true);
     });
     panel.querySelector('#wp-tab-create')?.addEventListener('click', () => {
       state.activeTab = 'create';
+      state.lastError = '';
       render(true);
     });
 
@@ -389,8 +409,9 @@
       const submitJoin = () => {
         const roomName = (nameEl?.value || '').trim();
         const password = passEl?.value || '';
-        if (!roomName) { ui.showToast('Please enter a room name'); return; }
-        if (!password) { ui.showToast('Please enter the room password'); return; }
+        if (!roomName) { showInlineError('Please enter a room name'); ui.showToast('Please enter a room name'); return; }
+        if (!password) { showInlineError('Please enter the room password'); ui.showToast('Please enter the room password'); return; }
+        showInlineError('');
         WP.actions?.joinRoom?.(roomName, password);
       };
       if (btnEl) btnEl.onclick = submitJoin;
@@ -402,8 +423,9 @@
       const submitCreate = () => {
         const roomName = (nameEl?.value || '').trim();
         const password = passEl?.value || '';
-        if (!roomName) { ui.showToast('Please enter a room name'); return; }
-        if (!password) { ui.showToast('Please enter a room password'); return; }
+        if (!roomName) { showInlineError('Please enter a room name'); ui.showToast('Please enter a room name'); return; }
+        if (!password) { showInlineError('Please enter a room password'); ui.showToast('Please enter a room password'); return; }
+        showInlineError('');
         WP.actions?.createRoom?.(roomName, password);
       };
       if (btnEl) btnEl.onclick = submitCreate;
@@ -619,6 +641,7 @@
     applyNativeSyncButtonVisibility,
     stopPlayerCapture,
     showToast,
+    showInlineError,
     appendChatMessage,
     showStartWaiting,
     showCountdown,
