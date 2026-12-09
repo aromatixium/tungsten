@@ -109,4 +109,68 @@ describe('WatchParty sync engine', () => {
     assert.equal(WP.state.isSyncing, true);
     delete window.playbackManager;
   });
+
+  it('detects Jellyfin 12 media IDs via playbackInfo / visible OSD and ignores hidden pages', () => {
+    const idHidden = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const idVisible = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const hiddenEl = { dataset: { id: idHidden }, closest: (s) => (s === '.page.hide' ? {} : null), getAttribute: () => idHidden };
+    const visibleEl = { dataset: { id: idVisible }, closest: () => null, getAttribute: () => idVisible };
+    globalThis.document.querySelectorAll = (sel) => (sel.includes('osd') ? [hiddenEl, visibleEl] : []);
+    WP.state.roomMediaId = idVisible;
+    assert.equal(WP.utils.getCurrentItemId(), idVisible);
+    assert.equal(WP.utils.isOnRoomMedia(), true);
+
+    delete globalThis.document.querySelectorAll;
+    globalThis.sessionStorage = {
+      getItem: (k) => (k === 'playbackInfo' ? JSON.stringify({ ItemId: idVisible }) : null)
+    };
+    assert.equal(WP.utils.getCurrentItemId(), idVisible);
+    delete globalThis.sessionStorage;
+  });
+
+  it('emits set_media for host and auto-starts host media for joining guest', async () => {
+    const hostId = 'cccccccccccccccccccccccccccccccc';
+    WP.state.isHost = true;
+    WP.state.roomMediaId = '';
+    WP.state.serverNowPlayingId = hostId;
+    video.currentTime = 42.5;
+    video.paused = false;
+    WP.playback.maybeSendSetMedia();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].type, 'set_media');
+    assert.equal(sent[0].payload.media_id, hostId);
+    assert.equal(sent[0].payload.play_state, 'playing');
+
+    // Now test guest receiving room_state with host media_id
+    WP.state.isHost = false;
+    WP.state.serverNowPlayingId = '';
+    let played = null;
+    window.playbackManager = {
+      play: (opts) => { played = opts; }
+    };
+    window.ApiClient = {
+      _currentUserId: 'u2',
+      getItem: async (_uid, id) => ({ Id: id })
+    };
+    WP._wsHandlers.handleRoomState({
+      type: 'room_state',
+      room: 'r2',
+      client: 'c2',
+      server_ts: Date.now(),
+      payload: {
+        name: 'Party',
+        host_id: 'h1',
+        media_id: hostId,
+        participant_count: 2,
+        started: true,
+        state: { position: 42.5, play_state: 'playing' }
+      }
+    }, null);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(WP.state.roomMediaId, hostId);
+    assert.equal(played.items[0].Id, hostId);
+    assert.ok(played.startPositionTicks >= 425000000);
+    delete window.playbackManager;
+    delete window.ApiClient;
+  });
 });

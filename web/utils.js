@@ -317,34 +317,57 @@
 
   const getCurrentItem = () => {
     const pm = getPlaybackManager();
-    if (pm && typeof pm.currentItem === 'function') return pm.currentItem();
-    return pm?._currentItem || pm?.currentItem || window.NowPlayingItem || null;
+    if (!pm) return null;
+    if (typeof pm.getCurrentItem === 'function') return pm.getCurrentItem();
+    if (typeof pm.currentItem === 'function') return pm.currentItem();
+    return pm.currentItem || pm._currentItem || window.NowPlayingItem || null;
   };
 
   const getItemIdFromGlobals = () => {
-    const pm = getPlaybackManager();
-    const candidates = [
-      window.NowPlayingItem?.Id,
-      window.Emby?.Page?.currentItem?.Id,
-      window.appRouter?.currentRouteInfo?.options?.item?.Id,
-      pm && (typeof pm.currentItem === 'function' ? pm.currentItem()?.Id : pm._currentItem?.Id)
-    ];
-    for (const c of candidates) {
-      const n = normalizeItemId(c);
-      if (n) return n;
+    try {
+      if (window.NowPlayingItem?.Id) return window.NowPlayingItem.Id;
+      if (window.Emby?.Page?.currentItem?.Id) return window.Emby.Page.currentItem.Id;
+      if (window.appRouter?.currentRouteInfo?.options?.item?.Id) {
+        return window.appRouter.currentRouteInfo.options.item.Id;
+      }
+      const playbackInfo = globalThis.sessionStorage?.getItem?.('playbackInfo');
+      if (playbackInfo) {
+        const info = JSON.parse(playbackInfo);
+        if (info?.ItemId && /^[a-f0-9-]{32,36}$/i.test(info.ItemId)) return info.ItemId;
+      }
+    } catch (_) {}
+    const item = getCurrentItem();
+    return item?.Id || null;
+  };
+
+  const isOnHiddenPage = (el) => typeof el?.closest === 'function' && !!el.closest('.page.hide');
+
+  const firstOnVisiblePage = (selector) => {
+    if (typeof document.querySelectorAll !== 'function') {
+      const el = document.querySelector?.(selector);
+      return el && !isOnHiddenPage(el) ? el : null;
+    }
+    const list = document.querySelectorAll(selector);
+    for (let i = 0; i < list.length; i++) {
+      if (!isOnHiddenPage(list[i])) return list[i];
     }
     return null;
   };
 
   const getItemIdFromDom = () => {
+    const titleEl = firstOnVisiblePage('.osdTitle[data-id], .videoOsdTitle[data-id], [class*="osd"] [data-id]');
+    const titleId = normalizeItemId(titleEl?.dataset?.id || titleEl?.getAttribute?.('data-id'));
+    if (titleId) return titleId;
+
     const selectors = [
+      '.videoOsd [data-itemid]',
       '.videoOsdBottom [data-itemid]',
       '.videoOsdBottom [data-id]',
       '.page:not(.hide) [data-itemid]',
       '.page:not(.hide) [data-id]'
     ];
     for (const sel of selectors) {
-      const el = document.querySelector?.(sel);
+      const el = firstOnVisiblePage(sel);
       const id = el?.getAttribute?.('data-itemid') || el?.getAttribute?.('data-id');
       const n = normalizeItemId(id);
       if (n) return n;
@@ -354,12 +377,24 @@
 
   const getItemIdFromUrl = () => {
     const hash = window.location?.hash || '';
-    const match = hash.match(/[?&]id=([0-9a-fA-F-]{32,36})/);
-    return match ? normalizeItemId(match[1]) : null;
+    const patterns = [
+      /[?&]id=([0-9a-fA-F-]{32,36})/,
+      /\/items\/([0-9a-fA-F-]{32,36})/i,
+      /\/videos\/([0-9a-fA-F-]{32,36})/i,
+      /id=([0-9a-fA-F-]{32,36})/
+    ];
+    for (const pattern of patterns) {
+      const match = hash.match(pattern);
+      if (match) {
+        const n = normalizeItemId(match[1]);
+        if (n) return n;
+      }
+    }
+    return null;
   };
 
   const getCurrentItemId = () =>
-    getItemIdFromGlobals() ||
+    normalizeItemId(getItemIdFromGlobals()) ||
     getItemIdFromDom() ||
     getItemIdFromUrl() ||
     normalizeItemId(state.serverNowPlayingId);
@@ -367,14 +402,14 @@
   const isOnRoomMedia = () => {
     const roomMedia = normalizeItemId(state.roomMediaId);
     if (!roomMedia) return true;
-    return getCurrentItemId() === roomMedia;
+    return normalizeItemId(getCurrentItemId()) === roomMedia;
   };
 
   const apiFetch = (path, options = {}) => {
     const apiClient = window.ApiClient;
     if (!apiClient || typeof window.fetch !== 'function') return Promise.resolve(null);
     const token = apiClient.accessToken?.() || apiClient._serverInfo?.AccessToken || '';
-    const baseUrl = apiClient._serverAddress || apiClient.serverAddress?.() || '';
+    const baseUrl = apiClient.serverAddress?.() || apiClient._serverAddress || '';
     const authHeader = buildAuthHeader(apiClient, token);
     const headers = {
       Authorization: authHeader,
@@ -393,7 +428,10 @@
     const res = await apiFetch(`/Sessions?deviceId=${encodeURIComponent(deviceId)}`);
     if (!res || !res.ok) return null;
     const sessions = await res.json();
-    const s = Array.isArray(sessions) ? sessions[0] : null;
+    if (!Array.isArray(sessions)) return null;
+    const userId = normalizeItemId(apiClient.getCurrentUserId?.() || apiClient._currentUserId || state.userId || '');
+    const own = sessions.filter((s) => s && s.DeviceId === deviceId);
+    const s = own.find((x) => userId && normalizeItemId(x.UserId) === userId) || own[0] || sessions[0] || null;
     if (!s) return null;
     return {
       id: s.Id,
@@ -417,7 +455,7 @@
   };
 
   const resolveCurrentItemId = async ({ retries = 4, delayMs = 500 } = {}) => {
-    const local = getItemIdFromGlobals() || getItemIdFromDom() || getItemIdFromUrl();
+    const local = normalizeItemId(getItemIdFromGlobals()) || getItemIdFromDom() || getItemIdFromUrl();
     if (local) return local;
     for (let i = 0; i <= retries; i++) {
       const id = await refreshServerNowPlaying();

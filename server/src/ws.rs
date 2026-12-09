@@ -992,11 +992,22 @@ async fn handle_set_media(client_id: &str, parsed: &IncomingMessage, clients: &C
     if room.host_id != client_id || room.media_id.as_deref() == Some(media_id.as_str()) {
         return;
     }
+    let play_state = parsed
+        .payload
+        .as_ref()
+        .and_then(|p| p.get("play_state"))
+        .and_then(|v| v.as_str())
+        .filter(|s| is_valid_play_state(s))
+        .unwrap_or("paused")
+        .to_string();
     let now = now_ms();
     room.media_id = Some(media_id.clone());
+    if play_state == "playing" {
+        room.started = true;
+    }
     room.state = PlaybackState {
         position: pos,
-        play_state: "paused".to_string(),
+        play_state: play_state.clone(),
     };
     room.last_state_ts = now;
     room.pending_play = None;
@@ -1006,7 +1017,11 @@ async fn handle_set_media(client_id: &str, parsed: &IncomingMessage, clients: &C
         msg_type: "media_changed".to_string(),
         room: Some(room_id.clone()),
         client: Some(client_id.to_string()),
-        payload: Some(serde_json::json!({ "media_id": media_id, "position": pos })),
+        payload: Some(serde_json::json!({
+            "media_id": media_id,
+            "position": pos,
+            "play_state": play_state,
+        })),
         ts: now,
         server_ts: Some(now),
     };

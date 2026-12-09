@@ -267,8 +267,13 @@
       else video.pause();
     }
 
+    if (state.isHost && !msg.payload?.media_id && (video || utils.getVideo())) {
+      WP.playback?.beginMediaResolution?.();
+    }
+
     if (!state.isHost && msg.payload?.media_id) {
       const pos = msg.payload.state ? utils.adjustedPosition(msg.payload.state.position || 0, msg.server_ts) : 0;
+      WP.playback?.beginFollowerLoad?.(C.FOLLOWER_LOAD_MAX_MS);
       WP.playback?.ensurePlayback?.(msg.payload.media_id, pos);
       WP.playback?.watchReady?.();
     }
@@ -326,9 +331,9 @@
     state.roomMediaId = mediaId;
     state.readyRoomId = '';
     state.syncStatus = 'unknown';
-    state.lastSyncServerTs = 0;
-    state.lastSyncPosition = 0;
-    state.lastSyncPlayState = 'paused';
+    state.lastSyncServerTs = msg.server_ts || utils.getServerNow();
+    state.lastSyncPosition = typeof msg.payload?.position === 'number' ? msg.payload.position : 0;
+    state.lastSyncPlayState = msg.payload?.play_state || 'paused';
     state.isInitialSync = false;
     state.initialSyncUntil = 0;
     state.initialSyncTargetPos = 0;
@@ -338,8 +343,10 @@
     state.commandGuardUntil = 0;
     if (state.pendingActionTimer) { clearTimeout(state.pendingActionTimer); state.pendingActionTimer = null; }
     WP.ui?.updateSyncIndicator?.();
+    WP.ui?.render?.(true);
     WP.ui?.showToast?.('Host switched media');
     const pos = typeof msg.payload?.position === 'number' ? utils.adjustedPosition(msg.payload.position, msg.server_ts) : 0;
+    WP.playback?.beginFollowerLoad?.(C.FOLLOWER_LOAD_MAX_MS);
     WP.playback?.ensurePlayback?.(mediaId, pos);
     WP.playback?.watchReady?.();
   };

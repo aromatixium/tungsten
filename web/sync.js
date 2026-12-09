@@ -21,15 +21,23 @@
 
   const playViaDetailsPage = (itemId) => {
     const serverId = window.ApiClient?.serverId?.() || window.ApiClient?._serverInfo?.Id || '';
-    window.location.hash = `#/details?id=${itemId}&serverId=${serverId}`;
+    if (window.Emby?.Page?.show) {
+      try {
+        window.Emby.Page.show(`/details?id=${itemId}${serverId ? `&serverId=${serverId}` : ''}`);
+      } catch (_) {
+        window.location.hash = `#/details?id=${itemId}&serverId=${serverId}`;
+      }
+    } else {
+      window.location.hash = `#/details?id=${itemId}&serverId=${serverId}`;
+    }
     let attempts = 0;
     const timer = setInterval(() => {
       attempts++;
-      const title = document.querySelector('.itemName bdi');
+      const title = document.querySelector('.itemName bdi, .itemName');
       const btn = document.querySelector(
-        '.mainDetailButtons .btnPlay, .mainDetailButtons button[data-action="resume"], .mainDetailButtons button[data-action="play"]'
+        '.mainDetailButtons .btnPlay, .mainDetailButtons button[data-action="resume"], .mainDetailButtons button[data-action="play"], .detailPagePrimaryContainer .btnPlay, button[data-action="play"]'
       );
-      if (btn && title && title.textContent.trim()) {
+      if (btn && (!title || title.textContent.trim())) {
         clearInterval(timer);
         btn.click();
       } else if (attempts >= 50) {
@@ -41,12 +49,12 @@
 
   const playViaSessionCommand = async (itemId, startPos = 0) => {
     const now = utils.nowMs();
-    if (state.playCommandItemId === itemId && now < state.playCommandUntil) return true;
+    if (state.playCommandItemId === itemId && now < state.playCommandUntil) return { ok: true, forbidden: false };
     const session = await utils.getOwnSession().catch(() => null);
-    if (!session?.id) return false;
+    if (!session?.id) return { ok: false, forbidden: false };
     if (session.nowPlayingItemId === itemId) {
       state.serverNowPlayingId = itemId;
-      return true;
+      return { ok: true, forbidden: false };
     }
     const params = new URLSearchParams({
       playCommand: 'PlayNow',
@@ -56,29 +64,50 @@
     const res = await utils.apiFetch(`/Sessions/${encodeURIComponent(session.id)}/Playing?${params}`, {
       method: 'POST'
     }).catch(() => null);
-    if (!res?.ok) return false;
+    if (!res?.ok) {
+      return { ok: false, forbidden: res?.status === 401 || res?.status === 403 };
+    }
     state.playCommandItemId = itemId;
     state.playCommandUntil = utils.nowMs() + PLAY_COMMAND_GUARD_MS;
-    return true;
+    return { ok: true, forbidden: false };
+  };
+
+  const tryPlayMethods = (pm, item, startPositionTicks) => {
+    if (typeof pm.play === 'function') {
+      try { pm.play({ items: [item], startPositionTicks }); return true; } catch (_) {}
+      try { pm.play({ item, startPositionTicks }); return true; } catch (_) {}
+      const id = item?.Id || item?.id;
+      if (id) {
+        try { pm.play({ ids: [id], startPositionTicks }); return true; } catch (_) {}
+      }
+    }
+    if (typeof pm.playItems === 'function') {
+      try { pm.playItems([item], startPositionTicks); return true; } catch (_) {}
+    }
+    return false;
   };
 
   const ensurePlayback = (itemId, startPos = 0, attempt = 0) => {
-    if (!itemId || !window.ApiClient) return;
-    if (utils.getCurrentItemId() === itemId) return;
-    if (state.joiningItemId === itemId) return;
+    const cleanId = utils.normalizeItemId(itemId);
+    if (!cleanId || !window.ApiClient) return;
+    if (utils.normalizeItemId(utils.getCurrentItemId()) === cleanId) return;
+    if (state.joiningItemId === cleanId) return;
 
     const retry = () => {
-      if (attempt < 5) setTimeout(() => ensurePlayback(itemId, startPos, attempt + 1), 500);
+      if (attempt < 5) setTimeout(() => ensurePlayback(cleanId, startPos, attempt + 1), 500);
     };
 
     const pm = utils.getPlaybackManager();
     if (!pm) {
-      state.joiningItemId = itemId;
-      playViaSessionCommand(itemId, startPos)
-        .then((ok) => {
-          if (ok) return;
-          if (attempt < 2) retry();
-          else if (!playViaDetailsPage(itemId) && WP.ui?.showToast) {
+      state.joiningItemId = cleanId;
+      playViaSessionCommand(cleanId, startPos)
+        .then((res) => {
+          if (res?.ok) {
+            setTimeout(() => utils.refreshServerNowPlaying?.(), 1500);
+            return;
+          }
+          if (!res?.forbidden && attempt < 2) retry();
+          else if (!playViaDetailsPage(cleanId) && WP.ui?.showToast) {
             WP.ui.showToast('Failed to start playback. Try refreshing the page.');
           }
         })
@@ -93,15 +122,10 @@
       retry();
       return;
     }
-    state.joiningItemId = itemId;
-    window.ApiClient.getItem(userId, itemId)
+    state.joiningItemId = cleanId;
+    window.ApiClient.getItem(userId, cleanId)
       .then((item) => {
-        const startPositionTicks = toStartTicks(startPos);
-        try {
-          pm.play({ items: [item], startPositionTicks });
-        } catch (_) {
-          retry();
-        }
+        if (!tryPlayMethods(pm, item, toStartTicks(startPos))) retry();
       })
       .catch(retry)
       .finally(() => {
@@ -298,6 +322,9 @@
   const sendStateUpdate = (video) => {
     if (!state.isHost || !WP.actions?.send) return;
     if (state.isSyncing || isMediaSwitchPending() || state.startPending) return;
+    if (!state.roomMediaId && state.inRoom) {
+      maybeSendSetMedia();
+    }
     if (utils.isSeeking() || state.isBuffering || !utils.isVideoReady()) return;
     const now = utils.nowMs();
     if (now - state.lastStateSentAt < C.STATE_UPDATE_MS) return;
@@ -401,20 +428,39 @@
   const maybeSendSetMedia = () => {
     state.mediaSwitchPending = false;
     if (!state.isHost || !state.inRoom) return;
-    const currentId = !utils.getPlaybackManager()
-      ? utils.normalizeItemId(state.serverNowPlayingId)
-      : utils.normalizeItemId(utils.getCurrentItemId());
-    if (!currentId) return;
-    if (currentId === utils.normalizeItemId(state.roomMediaId)) return;
-    state.roomMediaId = currentId;
+    const localOrServer = utils.normalizeItemId(utils.getCurrentItemId()) || utils.normalizeItemId(state.serverNowPlayingId);
+    if (!localOrServer) {
+      if (utils.refreshServerNowPlaying) {
+        Promise.resolve(utils.refreshServerNowPlaying()).then((id) => {
+          const resolved = utils.normalizeItemId(id);
+          if (!resolved || !state.isHost || !state.inRoom) return;
+          if (resolved === utils.normalizeItemId(state.roomMediaId)) return;
+          state.roomMediaId = resolved;
+          const v = utils.getVideo();
+          WP.actions?.send?.('set_media', {
+            media_id: resolved,
+            position: v ? v.currentTime : 0,
+            play_state: v && !v.paused ? 'playing' : 'paused'
+          });
+        });
+      }
+      return;
+    }
+    if (localOrServer === utils.normalizeItemId(state.roomMediaId)) return;
+    state.roomMediaId = localOrServer;
     const video = utils.getVideo();
-    WP.actions?.send?.('set_media', { media_id: currentId, position: video ? video.currentTime : 0 });
+    WP.actions?.send?.('set_media', {
+      media_id: localOrServer,
+      position: video ? video.currentTime : 0,
+      play_state: video && !video.paused ? 'playing' : 'paused'
+    });
   };
 
   const beginMediaResolution = () => {
-    if (!state.isHost || !state.inRoom) return;
-    state.mediaSwitchPending = true;
-    state.mediaSwitchPendingUntil = utils.nowMs() + MEDIA_SWITCH_PENDING_TIMEOUT_MS;
+    if (state.isHost && state.inRoom) {
+      state.mediaSwitchPending = true;
+      state.mediaSwitchPendingUntil = utils.nowMs() + MEDIA_SWITCH_PENDING_TIMEOUT_MS;
+    }
     if (nowPlayingTimer) clearTimeout(nowPlayingTimer);
     nowPlayingTimer = setTimeout(() => {
       nowPlayingTimer = null;
@@ -470,7 +516,12 @@
   const bindVideo = () => {
     const video = utils.getVideo();
     if (!video) return;
-    if (state.bound && state.currentVideoElement === video) return;
+    if (state.bound && state.currentVideoElement === video) {
+      if (state.isHost && state.inRoom && !state.roomMediaId && !isMediaSwitchPending()) {
+        beginMediaResolution();
+      }
+      return;
+    }
     cleanupVideoListeners();
     state.bound = true;
     state.currentVideoElement = video;
@@ -482,6 +533,9 @@
       canplay: () => {
         state.isBuffering = false;
         settleFollowerLoad();
+        if (!state.isHost && state.inRoom && state.roomMediaId && !utils.isOnRoomMedia()) {
+          utils.refreshServerNowPlaying?.();
+        }
       },
       playing: () => {
         const was = state.isBuffering;
@@ -505,6 +559,11 @@
     for (const [ev, fn] of Object.entries(listeners)) {
       video.addEventListener(ev, fn);
     }
+    beginFollowerLoad(utils.isVideoReady() ? C.SUPPRESS_MS : C.FOLLOWER_LOAD_MAX_MS);
+    beginMediaResolution();
+    if (state.isHost && state.inRoom && !state.roomStarted && !state.startPending && !video.paused) {
+      requestStart(video);
+    }
     if (state.intervals.stateUpdate) clearInterval(state.intervals.stateUpdate);
     state.intervals.stateUpdate = setInterval(() => {
       const current = state.currentVideoElement || utils.getVideo();
@@ -523,6 +582,7 @@
     cleanupVideoListeners,
     patchTrackSwitching,
     beginFollowerLoad,
+    beginMediaResolution,
     maybeSendSetMedia
   });
 })();
